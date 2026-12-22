@@ -28,6 +28,9 @@ def main():
                               ["Исходная ЭКГ", "ЭКГ после фильтрации"]):
         y = np.array(data[key])
         ax.plot(time, y, color="#175a80", linewidth=1)
+        if key == "filtered_signal":
+            ax.plot(time, data["baseline"], color="#b65300", linestyle="--",
+                    linewidth=1.5, label="Изолиния (сплайн)")
         ax.scatter(time[r], y[r], color="#cc3c32", label="R", zorder=3)
         ax.scatter(time[j], y[j], color="#00865f", marker="D", label="J", zorder=3)
         ax.set_title(title, loc="left")

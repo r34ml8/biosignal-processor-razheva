@@ -1,5 +1,6 @@
 import numpy as np
 from scipy import signal
+from scipy.interpolate import CubicSpline
 
 import config as cfg
 
@@ -37,17 +38,35 @@ def detect_events(filtered_data, fs):
             for r in peaks.tolist()]
 
 
-def extract_features(filtered_data, event_indices, fs):
-    shifts = []
+def spline_baseline(filtered_data, event_indices, fs):
+    """Интерполировать изолинию между серединами опорных окон перед R."""
+    positions, levels = [], []
     for event in event_indices:
-        r, j = event["r_index"], event["j_index"]
+        r = event["r_index"]
         start = r + samples(cfg.BASELINE_START_MS, fs)
         stop = r + samples(cfg.BASELINE_END_MS, fs)
-        width = samples(cfg.ST_WINDOW_MS, fs)
-        if start < 0 or j is None or j + width > len(filtered_data):
+        if start < 0:
             continue
-        baseline = np.median(filtered_data[start:stop])
-        shifts.append(np.mean(filtered_data[j:j + width]) - baseline)
+        positions.append((start + stop - 1) / 2)
+        levels.append(np.median(filtered_data[start:stop]))
+    if len(positions) < 2:
+        return np.full(len(filtered_data), np.nan)
+    spline = CubicSpline(positions, levels, bc_type="natural", extrapolate=False)
+    return spline(np.arange(len(filtered_data)))
+
+
+def extract_features(filtered_data, event_indices, fs, baseline=None):
+    if baseline is None:
+        baseline = spline_baseline(filtered_data, event_indices, fs)
+    shifts = []
+    width = samples(cfg.ST_WINDOW_MS, fs)
+    for event in event_indices:
+        j = event["j_index"]
+        if j is None or j + width > len(filtered_data):
+            continue
+        window = slice(j, j + width)
+        if np.isfinite(baseline[window]).all():
+            shifts.append(np.mean(filtered_data[window] - baseline[window]))
     return {
         "mean_st_shift": float(np.mean(shifts)) if shifts else None,
         "valid_cycles": len(shifts),
@@ -60,9 +79,11 @@ def process_biosignal(raw_signal_list, fs=cfg.DEFAULT_FS_HZ):
     if not np.isfinite(filtered).all():
         raise ValueError("Слишком большой диапазон значений сигнала.")
     events = detect_events(filtered, fs)
+    baseline = spline_baseline(filtered, events, fs)
     return {
         "raw_signal": raw.tolist(),
         "filtered_signal": filtered.tolist(),
+        "baseline": [float(x) if np.isfinite(x) else None for x in baseline],
         "detected_events": events,
-        "calculated_features": extract_features(filtered, events, fs),
+        "calculated_features": extract_features(filtered, events, fs, baseline),
     }
